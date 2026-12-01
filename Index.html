@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101010">
+<title>Control de Invitados — Escáner</title>
+<script src="https://unpkg.com/html5-qrcode"></script>
+<style>
+:root{--gold:#d8b45a;--bg:#101010;--panel:#1b1b1d;--muted:#b6b6b6}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#fff;font-family:Arial,sans-serif}
+main{max-width:650px;margin:auto;padding:22px}
+header{text-align:center;padding:12px 0 22px;border-bottom:1px solid #383838}
+.crown{font-size:34px;color:var(--gold)}h1{font-size:22px;color:var(--gold);letter-spacing:1px;margin:5px 0}
+.sub{font-size:12px;color:var(--muted)}.card{background:var(--panel);border:1px solid #383838;border-radius:16px;padding:18px;margin-top:18px}
+h2{color:var(--gold);font-size:19px;margin:0 0 14px}
+p{color:var(--muted);line-height:1.5;font-size:14px}
+button{width:100%;padding:16px;border:0;border-radius:10px;font-size:16px;font-weight:bold;margin-top:12px;cursor:pointer}
+.start{background:var(--gold);color:#17130a}.stop{background:#333;color:#fff}
+#reader{width:100%;max-width:500px;margin:12px auto;overflow:hidden;border-radius:12px}
+.result{padding:18px;border-radius:12px;margin-top:14px;text-align:center}
+.authorized{background:#123c25;border:2px solid #2c9b57;color:#b8ffd0}
+.rejected{background:#481d1d;border:2px solid #b74747;color:#ffd0d0}
+.result strong{display:block;font-size:23px;margin-bottom:10px}
+.name{font-size:20px;font-weight:bold;margin:8px 0}
+.small{font-size:13px;opacity:.85}.hidden{display:none}
+.status{font-size:13px;color:var(--muted);text-align:center;margin-top:10px}
+.note{font-size:12px;color:#999;text-align:center;margin:20px 0}
+</style>
+</head>
+<body>
+<main>
+<header><div class="crown">♛</div><h1>CONTROL DE INVITADOS</h1><div class="sub">PUESTO DE SEGURIDAD · ESCÁNER QR</div></header>
+<section class="card">
+<h2>Escanear entrada</h2>
+<p>Presione activar cámara y enfoque el código QR del invitado. El sistema comprobará la base de datos y registrará el primer ingreso.</p>
+<div id="reader"></div>
+<button class="start" id="startBtn" onclick="startScanner()">ACTIVAR CÁMARA</button>
+<button class="stop" onclick="stopScanner()">DETENER CÁMARA</button>
+<div id="status" class="status">Listo para escanear.</div>
+</section>
+<section class="card">
+<h2>Resultado</h2>
+<div id="result" class="status">Esperando un código QR.</div>
+</section>
+<div class="note">Solo escaneo y validación. No permite registrar, editar ni administrar invitados.</div>
+</main>
+<script>
+/*
+ * Configure estas dos variables antes de publicar:
+ * API_URL: URL /exec de la implementación de Apps Script actualizada.
+ * API_KEY: clave compartida que también está en Code.gs.
+ */
+const API_URL = "https://script.google.com/macros/s/AKfycbxiwnemlb5jzoSMpj3pECUtA4kof-3d50Jt-Miqi94LD3dvyjdzGMvg6FOm1dTPaT8v/exec";
+const API_KEY = "CInv-kwDRStGw_1H1mIrVU1YjNf9sUlowiEML";
+let scanner = null, busy = false, lastText = "";
+
+function setStatus(message){document.getElementById("status").textContent=message;}
+function showResult(ok, title, guest, message){
+  const el=document.getElementById("result");
+  el.className="result "+(ok?"authorized":"rejected");
+  el.innerHTML="";
+  const strong=document.createElement("strong"); strong.textContent=title; el.appendChild(strong);
+  if(guest && guest.fullName){
+    const name=document.createElement("div"); name.className="name"; name.textContent=guest.fullName; el.appendChild(name);
+    const dni=document.createElement("div"); dni.className="small"; dni.textContent="DNI: "+guest.dni; el.appendChild(dni);
+  }
+  const detail=document.createElement("p"); detail.textContent=message; el.appendChild(detail);
+  if(!ok && guest && guest.status==="INGRESÓ"){
+    // Alerta visible y sonora opcional para advertir al personal de seguridad.
+    try{ if(navigator.vibrate) navigator.vibrate([180,80,180]); }catch(e){}
+  }
+}
+function jsonpValidate(id){
+  return new Promise((resolve,reject)=>{
+    const callback="qrCallback_"+Date.now()+"_"+Math.floor(Math.random()*100000);
+    const script=document.createElement("script");
+    const timer=setTimeout(()=>{cleanup();reject(new Error("Tiempo de espera agotado. Compruebe internet y la URL del servidor."));},20000);
+    function cleanup(){clearTimeout(timer);delete window[callback];if(script.parentNode)script.parentNode.removeChild(script);}
+    window[callback]=(data)=>{cleanup();resolve(data);};
+    script.onerror=()=>{cleanup();reject(new Error("No se pudo contactar con el servidor. Revise la URL de Apps Script y su implementación."));};
+    const url=new URL(API_URL);
+    url.searchParams.set("api","validate");
+    url.searchParams.set("key",API_KEY);
+    url.searchParams.set("id",id);
+    url.searchParams.set("callback",callback);
+    script.src=url.toString();
+    document.body.appendChild(script);
+  });
+}
+async function validate(id){
+  setStatus("Verificando entrada en la base de datos...");
+  try{
+    const r=await jsonpValidate(id);
+    if(r.ok){
+      showResult(true,"✓ ENTRADA AUTORIZADA",r.guest,"Ingreso guardado correctamente. Este QR ya quedó utilizado.");
+      setStatus("Invitado registrado como ingresado.");
+    }else{
+      const already=!!r.alreadyUsed;
+      showResult(false,already?"⚠ YA INGRESÓ":"✕ ENTRADA RECHAZADA",r.guest,r.message||"No autorizado.");
+      setStatus(already?"Este código ya fue utilizado.":"Entrada no autorizada.");
+    }
+  }catch(e){
+    showResult(false,"ERROR DE CONEXIÓN",null,e.message||String(e));
+    setStatus("No se pudo completar la validación.");
+  }finally{busy=false;lastText="";}
+}
+async function startScanner(){
+  if(API_URL.indexOf("PEGAR_AQUI")===0){setStatus("Falta configurar API_URL en Scanner.html.");return;}
+  if(!window.isSecureContext){setStatus("Esta página debe abrirse mediante HTTPS para usar la cámara.");return;}
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){setStatus("Este navegador no permite acceder a la cámara en esta página.");return;}
+  if(!window.Html5Qrcode){setStatus("No se pudo cargar el lector QR. Compruebe internet.");return;}
+  await stopScanner();
+  scanner=new Html5Qrcode("reader");
+  try{
+    await scanner.start({facingMode:"environment"},{fps:10,qrbox:{width:250,height:250}},
+      async decoded=>{
+        if(busy || decoded===lastText)return;
+        busy=true;lastText=decoded;
+        await stopScanner();
+        await validate(decoded);
+      },()=>{});
+    setStatus("Cámara activa. Enfoque el código QR.");
+  }catch(e){
+    scanner=null;
+    setStatus("No se pudo abrir la cámara. Permita el acceso en Chrome y abra esta página HTTPS, no dentro de una vista previa.");
+  }
+}
+async function stopScanner(){
+  if(scanner){try{if(scanner.isScanning)await scanner.stop();}catch(e){}try{scanner.clear();}catch(e){}scanner=null;}
+}
+</script>
+</body>
+</html>
